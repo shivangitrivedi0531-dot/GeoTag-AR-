@@ -221,3 +221,20 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Node.js / TypeScript / React Native
+node_modules/
+.test-dist/
+harness/web/dist/
+*.tsbuildinfo
+.expo/
+.gradle/
+android/app/build/
+ios/Pods/
+ios/build/
+*.apk
+*.aab
+*.ipa
+.DS_Store
+Thumbs.db
+

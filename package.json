@@ -1,0 +1,42 @@
+{
+  "name": "@geotag-ar/core",
+  "version": "0.1.0",
+  "description": "Cross-platform AR and Computer Vision module for React Native (Android/iOS) with future WebAR adapter support.",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./native": "./src/adapters/native/index.ts",
+    "./web": "./src/adapters/web/index.ts",
+    "./icons": "./src/assets/icons/index.ts"
+  },
+  "private": true,
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "tsc --target ES2022 --module commonjs --moduleResolution node --rootDir . --outDir node_modules/.cache/geotag-test --strict --noUncheckedIndexedAccess --esModuleInterop --skipLibCheck --types node tests/capabilities.test.ts tests/iconRegistry.test.ts tests/session.test.ts tests/viroAdapter.test.ts tests/locationAndStamp.test.ts tests/phase4Adapters.test.ts tests/integrationValidation.test.ts tests/phase6Optimizations.test.ts && cd node_modules/.cache/geotag-test && node --test tests/capabilities.test.js tests/iconRegistry.test.js tests/session.test.js tests/viroAdapter.test.js tests/locationAndStamp.test.js tests/phase4Adapters.test.js tests/integrationValidation.test.js tests/phase6Optimizations.test.js",
+    "web:build": "tsc --project harness/web/tsconfig.web.json",
+    "web:serve": "npm run web:build && node harness/web/serve.mjs"
+  },
+  "peerDependencies": {
+    "@react-native-community/geolocation": ">=3.4.0 <4.0.0",
+    "@reactvision/react-viro": ">=3.5.0 <4.0.0",
+    "@reactvision/viro-web-renderer": "^1.5.1",
+    "react": ">=19.0.0 <20.0.0",
+    "react-native": ">=0.88.0 <0.89.0",
+    "react-native-image-marker": ">=2.1.0 <3.0.0"
+  },
+  "devDependencies": {
+    "@react-native-community/geolocation": "3.4.0",
+    "@reactvision/react-viro": "3.5.1",
+    "@reactvision/viro-web-renderer": "1.5.1",
+    "@types/node": "24.19.5",
+    "@types/react": "19.3.4",
+    "react": "19.3.1",
+    "react-native": "0.88.2",
+    "react-native-image-marker": "2.1.1",
+    "typescript": "5.9.3"
+  }
+}

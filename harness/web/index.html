@@ -1,0 +1,252 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
+    <title>GeoTag AR — WebAR Validation Harness</title>
+    <script type="importmap">
+      {
+        "imports": {
+          "@reactvision/viro-web-renderer": "/viro-web/dist/index.js"
+        }
+      }
+    </script>
+    <style>
+      * { box-sizing: border-box; }
+      html, body {
+        margin: 0;
+        width: 100%;
+        height: 100%;
+        background: #020617;
+        color: #f8fafc;
+        font-family: system-ui, -apple-system, sans-serif;
+        overflow: hidden;
+        -webkit-text-size-adjust: 100%;
+      }
+      #ar-canvas {
+        position: fixed;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        display: block;
+        background: #000;
+      }
+
+      /* Focus-first reticle in the unobstructed camera viewport (excluded from capture) */
+      #reticle {
+        position: fixed;
+        left: 50%;
+        top: 38%;
+        width: 34px;
+        height: 34px;
+        margin: -17px 0 0 -17px;
+        border: 2.5px solid #e2e8f0;
+        border-radius: 50%;
+        pointer-events: none;
+        z-index: 2;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        box-shadow: 0 0 8px rgba(0, 0, 0, 0.55);
+        transition: border-color 140ms ease, transform 140ms ease;
+      }
+      #reticle::after {
+        content: '';
+        width: 5px;
+        height: 5px;
+        border-radius: 50%;
+        background: #e2e8f0;
+      }
+      #reticle.ready { border-color: #22c55e; transform: scale(1.08); }
+      #reticle.ready::after { background: #22c55e; }
+      #reticle.unavailable { border-color: #f59e0b; opacity: 0.72; }
+      #reticle.unavailable::after { background: #f59e0b; }
+      #reticle-label {
+        position: fixed;
+        left: 50%;
+        top: calc(38% + 26px);
+        transform: translateX(-50%);
+        z-index: 2;
+        pointer-events: none;
+        font-size: 10px;
+        font-weight: 600;
+        padding: 3px 9px;
+        border-radius: 999px;
+        background: rgba(15, 23, 42, 0.8);
+        color: #f8fafc;
+        max-width: 86vw;
+        text-align: center;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      #reticle-label.ready { color: #86efac; }
+      #reticle-label.unavailable { color: #fcd34d; }
+
+      /* Compact mobile-safe bottom HUD */
+      #hud {
+        position: fixed;
+        left: 8px;
+        right: 8px;
+        bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+        z-index: 3;
+        background: rgba(15, 23, 42, 0.88);
+        border: 1px solid #334155;
+        border-radius: 12px;
+        padding: 8px;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        max-height: 44dvh;
+        overflow-y: auto;
+        -webkit-overflow-scrolling: touch;
+      }
+      .row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+      .status {
+        font-size: 10px;
+        color: #cbd5e1;
+        line-height: 1.3;
+        overflow-wrap: anywhere;
+      }
+      select, button {
+        background: #1e293b;
+        color: #f8fafc;
+        border: 1px solid #475569;
+        border-radius: 7px;
+        padding: 6px 8px;
+        font-size: 11px;
+        max-width: 100%;
+      }
+      select { flex: 1 1 130px; min-width: 0; }
+      button { flex: 0 0 auto; white-space: nowrap; }
+      button.primary { background: #2563eb; border-color: #3b82f6; font-weight: 600; }
+      button.apply { background: #16a34a; border-color: #22c55e; font-weight: 700; }
+      button:disabled { opacity: 0.36; }
+
+      #asset-drawer { display: none; flex-direction: column; gap: 6px; }
+      #asset-drawer.open { display: flex; }
+      #icon-count { font-size: 10px; color: #94a3b8; font-weight: 600; }
+      #icon-strip {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(78px, 1fr));
+        gap: 6px;
+        max-height: 148px;
+        overflow-y: auto;
+        -webkit-overflow-scrolling: touch;
+      }
+      .icon-card {
+        background: #1e293b;
+        border: 1px solid #334155;
+        border-radius: 6px;
+        padding: 4px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 3px;
+        cursor: pointer;
+        min-width: 0;
+      }
+      .icon-card.active { border-color: #3b82f6; background: #1d4ed8; }
+      .icon-card img { width: 42px; height: 42px; object-fit: contain; background: #fff; border-radius: 4px; }
+      .icon-card .icon-name { font-size: 9px; font-weight: 600; color: #f8fafc; text-align: center; line-height: 1.15; overflow-wrap: anywhere; }
+      .icon-card .icon-subtitle { font-size: 8px; color: #cbd5e1; text-align: center; line-height: 1.15; overflow-wrap: anywhere; }
+
+      /* Collapsible diagnostics — hidden by default on mobile */
+      #diag-panel {
+        display: none;
+        margin: 0;
+        font-size: 9px;
+        line-height: 1.32;
+        color: #bae6fd;
+        background: #020617;
+        border: 1px solid #334155;
+        border-radius: 6px;
+        padding: 6px;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        max-height: 112px;
+        overflow-y: auto;
+        width: 100%;
+      }
+      #diag-panel.visible { display: block; }
+
+      /* Responsive captured-image preview + metadata */
+      #capture-box {
+        display: none;
+        flex-direction: column;
+        gap: 6px;
+        background: #020617;
+        border: 1px solid #334155;
+        border-radius: 8px;
+        padding: 6px;
+      }
+      #capture-box.visible { display: flex; }
+      #capture-header { display: flex; justify-content: space-between; align-items: center; font-size: 10px; color: #86efac; }
+      #capture-body { display: flex; gap: 8px; align-items: flex-start; flex-wrap: wrap; }
+      #capture-preview {
+        width: min(100%, 160px);
+        max-height: 140px;
+        object-fit: contain;
+        background: #000;
+        border-radius: 4px;
+        border: 1px solid #334155;
+      }
+      #capture-meta {
+        margin: 0;
+        font-size: 9px;
+        color: #cbd5e1;
+        overflow: auto;
+        max-height: 140px;
+        flex: 1 1 160px;
+        min-width: 0;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="ar-canvas"></canvas>
+    <div id="reticle" class="unavailable"></div>
+    <div id="reticle-label" class="unavailable">Tap Start AR</div>
+
+    <div id="hud">
+      <div class="status" id="track-status">Tracking: idle | Focus: unavailable | Anchors: 0</div>
+      <div class="status" id="msg-status">Select an asset, tap Start AR, and focus the reticle.</div>
+
+      <div class="row">
+        <button id="btn-start" class="primary">Start AR</button>
+        <button id="btn-stop" disabled>Stop</button>
+        <button id="btn-apply" class="apply" disabled>Apply Asset</button>
+        <button id="btn-move" disabled>Move</button>
+        <button id="btn-remove" disabled>Remove</button>
+        <button id="btn-capture" disabled>Capture</button>
+        <button id="btn-assets">Icons</button>
+        <button id="btn-diag">Diag</button>
+      </div>
+
+      <div id="asset-drawer" class="open">
+        <div class="row">
+          <select id="cat-select" aria-label="Category"></select>
+          <select id="sub-select" aria-label="Subcategory"></select>
+          <span id="icon-count">Showing 0 icons</span>
+        </div>
+        <div id="icon-strip"></div>
+      </div>
+
+      <pre id="diag-panel"></pre>
+
+      <div id="capture-box">
+        <div id="capture-header">
+          <span>Stamped Photo Preview</span>
+          <button id="btn-close-capture" style="padding:2px 6px;font-size:10px;">Close</button>
+        </div>
+        <div id="capture-body">
+          <img id="capture-preview" alt="Stamped capture preview" />
+          <pre id="capture-meta"></pre>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="/dist/harness/web/app.js"></script>
+  </body>
+</html>

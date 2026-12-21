@@ -1,0 +1,19 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ES2022",
+    "moduleResolution": "bundler",
+    "lib": ["ES2022", "DOM"],
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "skipLibCheck": true,
+    "isolatedModules": true,
+    "rootDir": "../..",
+    "outDir": "./dist"
+  },
+  "include": [
+    "../../src/core/**/*.ts",
+    "../../src/adapters/web/**/*.ts",
+    "./app.ts"
+  ]
+}
