@@ -360,9 +360,12 @@ export class GeoTagARSession {
     this.placementInFlight = true;
     const t0 = performance.now();
     try {
+      // Place directly at the steady focused point shown by the green reticle
+      // (avoids capturing unsmoothed thumb-tap jitter at the instant the button is pressed)
       const controlledScale = computeControlledWorldScale(
         this.focusedHit.distanceMeters,
         selectedIcon.defaultScale,
+        this.adapter.getProjectionContext?.(),
       );
       const anchor = await this.adapter.createAnchor(
         { ...selectedIcon, defaultScale: controlledScale },
@@ -448,6 +451,7 @@ export class GeoTagARSession {
       const controlledScale = computeControlledWorldScale(
         hit.distanceMeters,
         selectedIcon.defaultScale,
+        this.adapter.getProjectionContext?.(),
       );
       const anchor = await this.adapter.createAnchor(
         { ...selectedIcon, defaultScale: controlledScale },

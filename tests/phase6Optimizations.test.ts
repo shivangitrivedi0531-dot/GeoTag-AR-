@@ -227,7 +227,7 @@ describe('Phase 6 WebAR texture & material caching', () => {
     // Compare against Phase 5 baseline (decodeCalls=10, texCreates=10, matCreates=30)
     assert.equal(decodeCalls, 1);
     assert.equal(texCreates, 1);
-    assert.equal(matCreates, 3); // 1 card + 1 label + 1 icon material
+    assert.equal(matCreates, 4); // 1 card + 1 label + 1 base-pin + 1 icon material
     assert.equal(adapter.getDiagnostics().textureCacheHits, 9);
     await session.stop();
   });

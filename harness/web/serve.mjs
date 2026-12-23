@@ -9,6 +9,8 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '../..');
 const ICONS_ROOT = path.join(REPO_ROOT, 'src/assets/icons');
 const VIRO_WEB_ROOT = path.join(REPO_ROOT, 'node_modules/@reactvision/viro-web-renderer');
+const EVAL_ROOT = process.env.GEOTAG_EVAL_ROOT || path.join(REPO_ROOT, 'harness/eval');
+const EIGHTHWALL_DIST_ROOT = process.env.GEOTAG_8THWALL_DIST || null;
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -77,7 +79,26 @@ function safeJoin(root, urlSubPath) {
   return full;
 }
 
-function serveFile(res, filePath) {
+function computeBuildId() {
+  const distFiles = [
+    path.join(__dirname, 'dist/harness/web/app.js'),
+    path.join(__dirname, 'dist/src/core/placement.js'),
+    path.join(__dirname, 'dist/src/adapters/web/ViroWebARAdapter.js'),
+  ];
+  let newest = 0;
+  for (const f of distFiles) {
+    try {
+      newest = Math.max(newest, fs.statSync(f).mtimeMs);
+    } catch {
+      // Ignore missing build artifact
+    }
+  }
+  if (!newest) return String(Date.now());
+  const d = new Date(newest);
+  return d.toISOString().replace(/[-:TZ.]/g, '').slice(8, 14); // HHMMSS UTC
+}
+
+function serveFile(res, filePath, buildId) {
   let target = filePath;
   if (!fs.existsSync(target) && fs.existsSync(`${target}.js`)) {
     target = `${target}.js`;
@@ -88,10 +109,33 @@ function serveFile(res, filePath) {
     return;
   }
   const ext = path.extname(target).toLowerCase();
-  res.writeHead(200, {
+  const isStaticBinary = ext === '.wasm' || ext === '.png' || ext === '.ttf';
+  const headers = {
     'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
-    'Cache-Control': ext === '.wasm' ? 'public, max-age=3600' : 'no-cache',
-  });
+    'Cache-Control': isStaticBinary
+      ? 'public, max-age=3600'
+      : 'no-store, no-cache, must-revalidate, max-age=0',
+    ...(isStaticBinary ? {} : { Pragma: 'no-cache', Expires: '0' }),
+    ...(buildId ? { 'X-Build-Id': buildId } : {}),
+  };
+
+  if (ext === '.html' && buildId) {
+    const html = fs
+      .readFileSync(target, 'utf-8')
+      .replace(
+        '<head>',
+        `<head>\n    <meta name="geotag-build" content="${buildId}" />`,
+      )
+      .replace(
+        '/dist/harness/web/app.js',
+        `/dist/harness/web/app.js?v=${buildId}`,
+      );
+    res.writeHead(200, headers);
+    res.end(html);
+    return;
+  }
+
+  res.writeHead(200, headers);
   fs.createReadStream(target).pipe(res);
 }
 
@@ -154,13 +198,17 @@ async function handleReverseGeocode(reqUrl, res) {
 const catalogJson = JSON.stringify(loadCatalogJson());
 const handler = (req, res) => {
   const urlPath = (req.url || '/').split('?')[0];
+  const buildId = computeBuildId();
 
   if (urlPath === '/' || urlPath === '/index.html') {
-    serveFile(res, path.join(__dirname, 'index.html'));
+    serveFile(res, path.join(__dirname, 'index.html'), buildId);
     return;
   }
   if (urlPath === '/api/catalog') {
-    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.writeHead(200, {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+    });
     res.end(catalogJson);
     return;
   }
@@ -170,19 +218,31 @@ const handler = (req, res) => {
   }
   if (urlPath.startsWith('/dist/')) {
     const file = safeJoin(path.join(__dirname, 'dist'), urlPath.slice('/dist/'.length));
-    if (file) serveFile(res, file);
+    if (file) serveFile(res, file, buildId);
     else res.writeHead(403).end('Forbidden');
     return;
   }
   if (urlPath.startsWith('/viro-web/')) {
     const file = safeJoin(VIRO_WEB_ROOT, urlPath.slice('/viro-web/'.length));
-    if (file) serveFile(res, file);
+    if (file) serveFile(res, file, buildId);
     else res.writeHead(403).end('Forbidden');
     return;
   }
   if (urlPath.startsWith('/icons/')) {
     const file = safeJoin(ICONS_ROOT, urlPath.slice('/icons/'.length));
-    if (file) serveFile(res, file);
+    if (file) serveFile(res, file, buildId);
+    else res.writeHead(403).end('Forbidden');
+    return;
+  }
+  if (EVAL_ROOT && urlPath.startsWith('/eval/')) {
+    const file = safeJoin(EVAL_ROOT, urlPath.slice('/eval/'.length));
+    if (file) serveFile(res, file, buildId);
+    else res.writeHead(403).end('Forbidden');
+    return;
+  }
+  if (EIGHTHWALL_DIST_ROOT && urlPath.startsWith('/eval-8thwall/')) {
+    const file = safeJoin(EIGHTHWALL_DIST_ROOT, urlPath.slice('/eval-8thwall/'.length));
+    if (file) serveFile(res, file, buildId);
     else res.writeHead(403).end('Forbidden');
     return;
   }

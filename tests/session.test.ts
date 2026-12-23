@@ -198,10 +198,11 @@ describe('GeoTagARSession', () => {
     assert.equal(anchor.subcategoryId, 'canal');
     assert.deepEqual(anchor.position, [0.1, -0.4, -1.5]);
     assert.deepEqual(anchor.rotation, [0, 0, 0]);
-    // Distance 1.5m * 0.14 = 0.21m controlled world scale
-    assert.deepEqual(anchor.scale, [0.21, 0.21, 0.21]);
+    // Projection-based scale at 1.5m (default 9:16 portrait, 70° vFOV, 22% viewport width):
+    // 1.5 * (2 * tan(35°) * 9/16) * 0.22 / 0.96 = 0.271
+    assert.deepEqual(anchor.scale, [0.271, 0.271, 0.271]);
 
-    // Reposition anchor via focus-first workflow
+    // Reposition anchor via focus-first workflow (preserves calculated world-space scale)
     adapter.hitResult = {
       type: 'estimated-surface',
       position: [0.5, -0.2, -2.0],
@@ -211,6 +212,7 @@ describe('GeoTagARSession', () => {
     await session.updateFocusAtScreenPoint({ x: 0.5, y: 0.38 });
     const moved = await session.repositionAnchorToFocus(anchor.anchorId);
     assert.deepEqual(moved.position, [0.5, -0.2, -2.0]);
+    assert.deepEqual(moved.scale, [0.271, 0.271, 0.271]);
 
     // Rejects hits that are too close (< 0.4 m) to prevent oversized blurry icons
     adapter.hitResult = {

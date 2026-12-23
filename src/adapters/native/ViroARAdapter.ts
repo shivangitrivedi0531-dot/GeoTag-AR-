@@ -4,6 +4,7 @@ import type {
   ARAdapterCallbacks,
   ARCapabilities,
   ARIconDefinition,
+  ARProjectionContext,
   CaptureAssetMetadata,
   CaptureOptions,
   CaptureResult,
@@ -90,6 +91,7 @@ export class ViroARAdapter implements GeoTagARAdapter {
   private callbacks: ARAdapterCallbacks = {};
   private sessionActive = false;
   private previewIcon: ARIconDefinition | null = null;
+  private viewportSize: { width: number; height: number } | null = null;
   private readonly anchors = new Map<string, PlacedAnchor>();
   private anchorSeq = 0;
 
@@ -106,6 +108,21 @@ export class ViroARAdapter implements GeoTagARAdapter {
 
   attachScene(handle: ViroSceneHandle | null): void {
     this.sceneHandle = handle;
+  }
+
+  setViewportSize(width: number, height: number): void {
+    if (Number.isFinite(width) && Number.isFinite(height) && width > 0 && height > 0) {
+      this.viewportSize = { width, height };
+    }
+  }
+
+  getProjectionContext(): ARProjectionContext | null {
+    if (!this.viewportSize) return null;
+    return {
+      viewportWidth: this.viewportSize.width,
+      viewportHeight: this.viewportSize.height,
+      verticalFovDeg: 70,
+    };
   }
 
   getPreviewIcon(): ARIconDefinition | null {

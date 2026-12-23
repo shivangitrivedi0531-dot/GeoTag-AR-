@@ -17,6 +17,7 @@ import type { ViroARAdapter } from './ViroARAdapter';
 
 const LABEL_BG_MATERIAL = 'geotagLabelBackdrop';
 const CARD_BG_MATERIAL = 'geotagIconCardBackdrop';
+const PIN_BG_MATERIAL = 'geotagAnchorPinBackdrop';
 
 let materialsInitialized = false;
 function ensureLabelMaterial(): void {
@@ -28,6 +29,10 @@ function ensureLabelMaterial(): void {
     },
     [CARD_BG_MATERIAL]: {
       diffuseColor: '#FFFFFF',
+      lightingModel: 'Constant',
+    },
+    [PIN_BG_MATERIAL]: {
+      diffuseColor: '#22C55E',
       lightingModel: 'Constant',
     },
   });
@@ -68,25 +73,20 @@ function AnchoredIconWithLabel({
       scale={[scale[0], scale[1], scale[2]]}
       transformBehaviors={['billboardY']}
     >
+      {/* Base pin anchored at local X/Y origin (0,0) = exact physical hit point */}
       <ViroQuad
-        width={1.06}
-        height={1.06}
-        position={[0, 0.24, 0]}
+        width={0.12}
+        height={0.12}
+        position={[0, 0, 0.015]}
+        renderingOrder={1}
         opacity={opacity}
-        materials={[CARD_BG_MATERIAL]}
-      />
-      <ViroImage
-        source={icon.source}
-        width={0.96}
-        height={0.96}
-        position={[0, 0.24, 0.004]}
-        opacity={opacity}
-        resizeMode="ScaleToFit"
+        materials={[PIN_BG_MATERIAL]}
       />
       <ViroQuad
         width={1.42}
         height={0.36}
-        position={[0, -0.48, 0]}
+        position={[0, 0.24, 0]}
+        renderingOrder={0}
         opacity={opacity}
         materials={[LABEL_BG_MATERIAL]}
       />
@@ -94,12 +94,30 @@ function AnchoredIconWithLabel({
         text={icon.name}
         width={1.32}
         height={0.32}
-        position={[0, -0.48, 0.004]}
+        position={[0, 0.24, 0.03]}
+        renderingOrder={2}
         opacity={opacity}
         maxLines={2}
         textLineBreakMode="WordWrap"
         textClipMode="ClipToBounds"
         style={labelTextStyle}
+      />
+      <ViroQuad
+        width={1.06}
+        height={1.06}
+        position={[0, 0.96, 0]}
+        renderingOrder={0}
+        opacity={opacity}
+        materials={[CARD_BG_MATERIAL]}
+      />
+      <ViroImage
+        source={icon.source}
+        width={0.96}
+        height={0.96}
+        position={[0, 0.96, 0.03]}
+        renderingOrder={2}
+        opacity={opacity}
+        resizeMode="ScaleToFit"
       />
     </ViroNode>
   );
@@ -238,7 +256,13 @@ export function GeoTagARView({
   ]);
 
   return (
-    <View style={[styles.container, style]}>
+    <View
+      style={[styles.container, style]}
+      onLayout={(e) => {
+        const { width, height } = e.nativeEvent.layout;
+        adapter.setViewportSize(width, height);
+      }}
+    >
       <ViroARSceneNavigator
         ref={navigatorRef}
         autofocus={autofocus}

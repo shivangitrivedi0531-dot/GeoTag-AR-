@@ -13,8 +13,8 @@ interface CatalogPayload {
 }
 
 const ALL_SUBCATEGORIES = '__all__';
-/** Matches CSS `#reticle { top: 38% }` in the unobstructed upper camera viewport. */
-const RETICLE_POINT = { x: 0.5, y: 0.38, space: 'normalized' as const };
+/** Matches CSS `#reticle { top: 45% }` — closer to optical center to cut off-axis focal error. */
+const RETICLE_POINT = { x: 0.5, y: 0.45, space: 'normalized' as const };
 
 const el = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 
@@ -42,6 +42,9 @@ async function main(): Promise<void> {
   const captureBox = el('capture-box');
   const capturePreview = el<HTMLImageElement>('capture-preview');
   const captureMeta = el('capture-meta');
+
+  const buildId =
+    document.querySelector('meta[name="geotag-build"]')?.getAttribute('content') ?? 'dev';
 
   const caps = checkWebARCapabilities();
   if (!caps.supported) {
@@ -159,15 +162,19 @@ async function main(): Promise<void> {
       reticle.classList.add('ready');
       reticleLabel.classList.add('ready');
       const d = snap.focusedHit?.distanceMeters;
+      const surfaceTag = snap.focusedHit?.type === 'plane' ? 'Plane' : 'Point';
       reticleLabel.textContent = movingAnchorId
-        ? `Ready to move${d ? ` (${d.toFixed(1)}m)` : ''}`
-        : `Ready${d ? ` (${d.toFixed(1)}m)` : ''} — tap Apply`;
+        ? `Move to ${surfaceTag}${d ? ` (${d.toFixed(1)}m)` : ''}`
+        : `${surfaceTag}${d ? ` ${d.toFixed(1)}m` : ''} — tap Apply`;
     } else if (snap.focusState === 'searching') {
       reticleLabel.textContent = 'Scanning surface…';
     } else {
       reticle.classList.add('unavailable');
       reticleLabel.classList.add('unavailable');
-      reticleLabel.textContent = 'Move phone gently to track';
+      reticleLabel.textContent =
+        snap.tracking.state === 'lost'
+          ? 'Tracking lost — hold steady'
+          : 'Move phone gently to track';
     }
   };
 
@@ -186,16 +193,30 @@ async function main(): Promise<void> {
     btnCapture.disabled = !snap.active;
   };
 
+  const fmtVec = (v: readonly number[] | null, digits = 2): string =>
+    v ? `[${v.map((n) => n.toFixed(digits)).join(',')}]` : '-';
+
   const renderDiagnostics = () => {
     if (!diagOpen) return;
     const d = defaults.adapter.getDiagnostics();
     const snap = session.getSnapshot();
     const m = session.getMetrics();
+    const mode = d.metricScaleLocked
+      ? '6DoF-metric'
+      : d.translationCapable
+        ? 'pos-no-scale'
+        : 'rot-only/none';
+    const driftLabel =
+      d.numericDriftMeters !== null ? `${(d.numericDriftMeters * 1000).toFixed(1)}mm` : '-';
     diagPanel.textContent = [
       `fps: ${measuredFps || '-'} (${measuredFrameMs || '-'} ms/frame) | wasm: ${d.wasmLoaded ? 'OK' : 'no'}`,
       `motion: ${d.motionPermission} | orient: ${d.orientationPermission} | planes: ${d.planeCount}`,
-      `track: ${snap.tracking.state} (${snap.tracking.reason}) conf=${d.rawConfidence ?? '-'}`,
-      `focus: ${snap.focusState} | hit: ${d.lastHit}`,
+      `track: ${snap.tracking.state} (${snap.tracking.reason}) mode=${mode} conf=${d.rawConfidence ?? '-'} jumps=${d.originJumpCount}`,
+      `flips=${d.stateFlipCount} lost=${d.lostTransitionCount} confDips=${d.confDipCount} hist=${d.confHistory} maxStep=${d.maxCamStepMeters}m`,
+      `cam: pos=${fmtVec(d.cameraPos)} q=${fmtVec(d.cameraQuat)}`,
+      `rawHit: ${fmtVec(d.rawHitPos)} | focus: ${snap.focusState}`,
+      `anchor: ${fmtVec(d.committedAnchorPos)} (${d.anchorSurfaceType ?? '-'} d=${d.anchorDistMeters ?? '-'}m)`,
+      `rendered: ${fmtVec(d.renderedAnchorPos)} | numDrift: ${driftLabel} (transform only)`,
       `ms: hit=${d.lastHitTestMs ?? '-'} tex=${d.lastTextureLoadMs ?? '-'} place=${m.lastPlacementLatencyMs ?? '-'}`,
       `cache: texHits=${d.textureCacheHits} shared=${d.sharedResourcesCreated} anchors=${d.anchorCount}`,
       `err: ${d.lastError ?? lastDiagErr ?? 'none'}`,
@@ -289,6 +310,11 @@ async function main(): Promise<void> {
   };
 
   const resizeCanvas = () => {
+    // Do NOT resize the WebGL2 backing store mid-session on transient mobile Safari resize events,
+    // because tinyvio locks its stream/capture canvas and camera intrinsics at session start.
+    if (session.getSnapshot().active) {
+      return;
+    }
     canvas.width = window.innerWidth;
     canvas.height = window.innerHeight;
   };
@@ -296,13 +322,17 @@ async function main(): Promise<void> {
   window.addEventListener('resize', resizeCanvas);
 
   let lastTrackLabel = '';
+  const updateTrackStatus = (snap: ReturnType<typeof session.getSnapshot>) => {
+    const nextTrack = `Build ${buildId} | Tracking: ${snap.tracking.state} (${snap.tracking.reason}) | Focus: ${snap.focusState} | Anchors: ${snap.anchors.length}`;
+    if (nextTrack !== lastTrackLabel) {
+      lastTrackLabel = nextTrack;
+      trackStatus.textContent = nextTrack;
+    }
+  };
+  updateTrackStatus(session.getSnapshot());
   session.subscribe({
     onStateChange: (snap) => {
-      const nextTrack = `Tracking: ${snap.tracking.state} (${snap.tracking.reason}) | Focus: ${snap.focusState} | Anchors: ${snap.anchors.length}`;
-      if (nextTrack !== lastTrackLabel) {
-        lastTrackLabel = nextTrack;
-        trackStatus.textContent = nextTrack;
-      }
+      updateTrackStatus(snap);
       syncButtons();
       updateReticleUi();
       if (diagOpen) renderDiagnostics();

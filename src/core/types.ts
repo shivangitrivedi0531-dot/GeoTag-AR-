@@ -320,6 +320,13 @@ export interface ARAdapterCallbacks {
   onError?: (error: unknown) => void;
 }
 
+export interface ARProjectionContext {
+  viewportWidth: number;
+  viewportHeight: number;
+  /** Optional vertical FOV in degrees (defaults to 60° when not supplied by the engine). */
+  verticalFovDeg?: number;
+}
+
 /**
  * Common cross-platform AR contract implemented by native (Android/iOS via ViroReact)
  * and future verified WebAR adapters.
@@ -336,4 +343,6 @@ export interface GeoTagARAdapter {
   removeAnchor(anchorId: string): Promise<void>;
   clearAnchors(): Promise<void>;
   captureFrame(options?: CaptureOptions): Promise<CaptureResult>;
+  /** Optional active camera viewport/FOV info used for projection-aware world-space sizing. */
+  getProjectionContext?(): ARProjectionContext | null;
 }

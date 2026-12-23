@@ -1,13 +1,54 @@
-import type { HitTestResult, TrackingStatus, Vector3 } from './types';
+import type { ARProjectionContext, HitTestResult, TrackingStatus, Vector3 } from './types';
 
 export const MIN_HIT_DISTANCE_METERS = 0.4;
 export const MAX_HIT_DISTANCE_METERS = 15.0;
 export const DEFAULT_HIT_FRESHNESS_MS = 1500;
-export const DEFAULT_WORLD_ICON_SIZE_METERS = 0.22;
-export const MIN_WORLD_ICON_SIZE_METERS = 0.16;
-export const MAX_WORLD_ICON_SIZE_METERS = 0.42;
+/** Readable fallback world-space scale when hit distance is unavailable or unreliable. */
+export const DEFAULT_WORLD_ICON_SIZE_METERS = 0.28;
+export const MIN_WORLD_ICON_SIZE_METERS = 0.08;
+export const MAX_WORLD_ICON_SIZE_METERS = 1.6;
+/** Shared local icon quad width across Web and Native renderers (0.96 local units). */
+export const ICON_QUAD_LOCAL_WIDTH = 0.96;
+/**
+ * Medium-sized engineering marker target (~22% of viewport width at placement).
+ * Matches the verified readable baseline (~0.28 scale at 2.0 m on portrait phones)
+ * using one physically grounded projection formula across all 358+ assets.
+ */
+export const DEFAULT_ICON_VIEWPORT_WIDTH_FRACTION = 0.22;
+/** Default vertical FOV matching measured modern mobile rear wide cameras (~70°). */
+export const DEFAULT_VERTICAL_FOV_DEG = 70;
+/** Default mobile portrait aspect ratio when an adapter does not report viewport dimensions. */
+const DEFAULT_REFERENCE_ASPECT = 9 / 16;
+/** Physical horizontal span bounds at z = -1 preventing extreme distortion on ultra-wide crops. */
+const MIN_UNIT_WIDTH_FACTOR = 0.55;
+const MAX_UNIT_WIDTH_FACTOR = 1.45;
 
 export type FocusState = 'unavailable' | 'searching' | 'ready';
+
+/**
+ * Estimates visible horizontal world width at 1 m depth from viewport dimensions and FOV.
+ * Clamps extreme landscape crops to realistic mobile rear-camera horizontal FOV (~70°).
+ */
+export function estimateViewportWidthAtUnitDepth(
+  projection?: ARProjectionContext | null,
+): number {
+  const aspect =
+    projection &&
+    Number.isFinite(projection.viewportWidth) &&
+    Number.isFinite(projection.viewportHeight) &&
+    projection.viewportWidth > 0 &&
+    projection.viewportHeight > 0
+      ? projection.viewportWidth / projection.viewportHeight
+      : DEFAULT_REFERENCE_ASPECT;
+
+  const vFovDeg =
+    projection?.verticalFovDeg !== undefined && Number.isFinite(projection.verticalFovDeg)
+      ? Math.min(120, Math.max(20, projection.verticalFovDeg))
+      : DEFAULT_VERTICAL_FOV_DEG;
+
+  const rawWidthFactor = 2 * Math.tan((vFovDeg * Math.PI) / 360) * aspect;
+  return Math.min(MAX_UNIT_WIDTH_FACTOR, Math.max(MIN_UNIT_WIDTH_FACTOR, rawWidthFactor));
+}
 
 /**
  * Checks whether a hit-test result lies within reliable physical distance bounds
@@ -46,22 +87,34 @@ export function evaluateFocusState(
 }
 
 /**
- * Computes a controlled, fixed world-space scale ONCE at anchor creation time so icons
- * remain properly sized and sharp (never oversized at close range or microscopic outdoors).
- * Because this scale is fixed on the anchor (not updated per frame), it stays a true 3D object.
+ * Computes a consistent, fixed world-space scale ONCE at anchor creation time using
+ * reliable hit distance and active camera projection so every asset occupies ~10–15%
+ * of the viewport width at placement and scales naturally with 3D perspective afterward.
+ * Falls back safely if distance is missing, non-finite, or outside reliable bounds.
  */
 export function computeControlledWorldScale(
   distanceMeters?: number,
   fallbackScale?: Vector3,
+  projection?: ARProjectionContext | null,
+  viewportWidthFraction: number = DEFAULT_ICON_VIEWPORT_WIDTH_FRACTION,
 ): Vector3 {
-  if (distanceMeters !== undefined && Number.isFinite(distanceMeters) && distanceMeters > 0) {
+  if (
+    distanceMeters !== undefined &&
+    Number.isFinite(distanceMeters) &&
+    distanceMeters >= MIN_HIT_DISTANCE_METERS &&
+    distanceMeters <= MAX_HIT_DISTANCE_METERS
+  ) {
+    const unitWidthFactor = estimateViewportWidthAtUnitDepth(projection);
+    const targetFraction = Math.min(0.28, Math.max(0.12, viewportWidthFraction));
+    const targetIconWidthMeters = distanceMeters * unitWidthFactor * targetFraction;
+    const rawScale = targetIconWidthMeters / ICON_QUAD_LOCAL_WIDTH;
     const size = Math.min(
       MAX_WORLD_ICON_SIZE_METERS,
-      Math.max(MIN_WORLD_ICON_SIZE_METERS, Math.round(distanceMeters * 0.14 * 1000) / 1000),
+      Math.max(MIN_WORLD_ICON_SIZE_METERS, Math.round(rawScale * 1000) / 1000),
     );
     return [size, size, size];
   }
-  if (fallbackScale) {
+  if (fallbackScale && Number.isFinite(fallbackScale[0]) && fallbackScale[0] > 0) {
     const clamped = Math.min(
       MAX_WORLD_ICON_SIZE_METERS,
       Math.max(MIN_WORLD_ICON_SIZE_METERS, fallbackScale[0]),

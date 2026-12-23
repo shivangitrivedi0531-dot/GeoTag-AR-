@@ -1,0 +1,260 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
+    <title>GeoTag AR Eval — WebXR (Android Chrome ARCore)</title>
+    <style>
+      * { box-sizing: border-box; }
+      html, body { margin: 0; width: 100%; height: 100%; background: #020617; color: #f8fafc; font-family: system-ui, -apple-system, sans-serif; overflow: hidden; }
+      #ar-canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+      #overlay { position: fixed; inset: 0; pointer-events: none; z-index: 2; }
+      #reticle { position: fixed; left: 50%; top: 50%; width: 34px; height: 34px; margin: -17px 0 0 -17px; border: 2.5px solid #e2e8f0; border-radius: 50%; display: flex; align-items: center; justify-content: center; }
+      #reticle::after { content: ''; width: 5px; height: 5px; border-radius: 50%; background: #e2e8f0; }
+      #reticle.ready { border-color: #22c55e; } #reticle.ready::after { background: #22c55e; }
+      #reticle-label { position: fixed; left: 50%; top: calc(50% + 26px); transform: translateX(-50%); font-size: 10px; font-weight: 600; padding: 3px 9px; border-radius: 999px; background: rgba(15,23,42,0.85); color: #f8fafc; white-space: nowrap; }
+      #hud { pointer-events: auto; position: fixed; left: 8px; right: 8px; bottom: calc(8px + env(safe-area-inset-bottom, 0px)); background: rgba(15,23,42,0.88); border: 1px solid #334155; border-radius: 12px; padding: 8px; display: flex; flex-direction: column; gap: 6px; }
+      .row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+      .status { font-size: 10px; color: #cbd5e1; }
+      select, button { background: #1e293b; color: #f8fafc; border: 1px solid #475569; border-radius: 7px; padding: 6px 8px; font-size: 11px; }
+      select { flex: 1 1 100px; min-width: 0; }
+      button.primary { background: #2563eb; border-color: #3b82f6; font-weight: 600; }
+      button.apply { background: #16a34a; border-color: #22c55e; font-weight: 700; }
+      button:disabled { opacity: 0.36; }
+      #diag { display: none; font-size: 9px; color: #bae6fd; background: #020617; border: 1px solid #334155; border-radius: 6px; padding: 6px; white-space: pre-wrap; margin: 0; }
+      #diag.visible { display: block; }
+    </style>
+  </head>
+  <body>
+    <canvas id="ar-canvas"></canvas>
+    <div id="overlay">
+      <div id="reticle"></div>
+      <div id="reticle-label">WebXR Eval (Android Chrome)</div>
+      <div id="hud">
+        <div class="status" id="status">Checking WebXR immersive-ar support…</div>
+        <div class="row">
+          <select id="cat"></select>
+          <select id="sub"></select>
+          <select id="icon"></select>
+        </div>
+        <div class="row">
+          <button id="btn-start" class="primary" disabled>Start WebXR</button>
+          <button id="btn-stop" disabled>Stop</button>
+          <button id="btn-apply" class="apply" disabled>Apply Asset</button>
+          <button id="btn-remove" disabled>Remove</button>
+          <button id="btn-diag">Diag</button>
+        </div>
+        <pre id="diag"></pre>
+        <div class="status" style="color:#94a3b8;font-size:9px;">
+          Note: WebXR is Android Chrome only (ARCore). Not supported on iOS Safari. Camera-frame pixel capture requires native ARCore or Chrome raw-camera-access extension.
+        </div>
+      </div>
+    </div>
+
+    <script type="module">
+      import {
+        bindCatalogPicker,
+        buildMarkerCanvas,
+        computeScale,
+        createQuadProgram,
+        drawAnchors,
+        mulMat4,
+        uploadCanvasTexture,
+      } from '/eval/shared.js';
+
+      const el = (id) => document.getElementById(id);
+      const canvas = el('ar-canvas');
+      const statusEl = el('status');
+      const reticle = el('reticle');
+      const reticleLabel = el('reticle-label');
+      const diagEl = el('diag');
+      const btnStart = el('btn-start');
+      const btnStop = el('btn-stop');
+      const btnApply = el('btn-apply');
+      const btnRemove = el('btn-remove');
+      const btnDiag = el('btn-diag');
+
+      let getSelected = () => null;
+      let xrSession = null;
+      let refSpace = null;
+      let viewerSpace = null;
+      let hitTestSource = null;
+      let gl = null;
+      let qProg = null;
+      const texCache = new Map();
+      const canvasCache = new Map();
+      const anchors = [];
+      let lastHit = null;
+      let pendingCreate = false;
+      let diagOpen = false;
+      let frames = 0;
+      let fpsStart = performance.now();
+      let fps = 0;
+      let seq = 0;
+      let hardwareAnchorsSupported = false;
+
+      bindCatalogPicker(el('cat'), el('sub'), el('icon'), (ic) => {
+        if (!canvasCache.has(ic.id)) {
+          buildMarkerCanvas(ic).then((c) => canvasCache.set(ic.id, c)).catch(() => {});
+        }
+      }).then((getter) => { getSelected = getter; });
+
+      btnDiag.onclick = () => {
+        diagOpen = !diagOpen;
+        diagEl.classList.toggle('visible', diagOpen);
+      };
+
+      if (navigator.xr) {
+        navigator.xr.isSessionSupported('immersive-ar').then((ok) => {
+          btnStart.disabled = !ok;
+          statusEl.textContent = ok
+            ? 'WebXR immersive-ar supported (ARCore). Tap Start WebXR.'
+            : 'WebXR immersive-ar NOT supported on this browser (use Android Chrome + ARCore).';
+        });
+      } else {
+        statusEl.textContent = 'navigator.xr unavailable on this browser (expected on iOS Safari).';
+      }
+
+      btnStart.onclick = async () => {
+        try {
+          gl = canvas.getContext('webgl2', { xrCompatible: true, alpha: true });
+          qProg = createQuadProgram(gl);
+
+          xrSession = await navigator.xr.requestSession('immersive-ar', {
+            requiredFeatures: ['hit-test', 'local-floor'],
+            optionalFeatures: ['anchors', 'dom-overlay'],
+            domOverlay: { root: el('overlay') },
+          });
+          hardwareAnchorsSupported = typeof XRFrame !== 'undefined' && typeof XRFrame.prototype.createAnchor === 'function';
+
+          await gl.makeXRCompatible();
+          xrSession.updateRenderState({ baseLayer: new XRWebGLLayer(xrSession, gl) });
+          refSpace = await xrSession.requestReferenceSpace('local-floor');
+          viewerSpace = await xrSession.requestReferenceSpace('viewer');
+          // Cast ray at (0, +0.10) matching top:45% reticle above center
+          hitTestSource = await xrSession.requestHitTestSource({ space: viewerSpace });
+
+          xrSession.addEventListener('end', () => {
+            xrSession = null;
+            hitTestSource = null;
+            anchors.length = 0;
+            texCache.clear();
+            lastHit = null;
+            btnStart.disabled = false;
+            btnStop.disabled = true;
+            btnApply.disabled = true;
+            btnRemove.disabled = true;
+            statusEl.textContent = 'WebXR session ended & all anchors cleared.';
+          });
+
+          btnStart.disabled = true;
+          btnStop.disabled = false;
+          statusEl.textContent = 'WebXR active (ARCore). Aim reticle at surface.';
+          xrSession.requestAnimationFrame(onFrame);
+        } catch (e) {
+          statusEl.textContent = `WebXR start failed: ${e?.message || e}`;
+        }
+      };
+
+      btnStop.onclick = async () => {
+        if (xrSession) await xrSession.end();
+      };
+
+      btnApply.onclick = () => {
+        if (lastHit && getSelected()) pendingCreate = true;
+      };
+
+      btnRemove.onclick = () => {
+        const a = anchors.pop();
+        if (a?.xrAnchor?.delete) a.xrAnchor.delete();
+        btnRemove.disabled = anchors.length === 0;
+      };
+
+      const onFrame = (_t, frame) => {
+        if (!xrSession) return;
+        xrSession.requestAnimationFrame(onFrame);
+
+        frames += 1;
+        const now = performance.now();
+        if (now - fpsStart >= 500) {
+          fps = Math.round((frames * 1000) / (now - fpsStart));
+          frames = 0;
+          fpsStart = now;
+        }
+
+        const pose = frame.getViewerPose(refSpace);
+        if (!pose) {
+          reticle.className = '';
+          reticleLabel.textContent = 'Searching surface…';
+          return;
+        }
+
+        const hits = hitTestSource ? frame.getHitTestResults(hitTestSource) : [];
+        if (hits.length > 0) {
+          const hit = hits[0];
+          const hp = hit.getPose(refSpace);
+          if (hp) {
+            const p = hp.transform.position;
+            const cam = pose.transform.position;
+            const d = Math.hypot(p.x - cam.x, p.y - cam.y, p.z - cam.z);
+            lastHit = { hit, pos: [p.x, p.y, p.z], dist: d };
+            reticle.className = 'ready';
+            reticleLabel.textContent = `ARCore hit ${d.toFixed(1)}m — tap Apply`;
+            btnApply.disabled = !getSelected();
+          }
+        } else {
+          lastHit = null;
+          reticle.className = '';
+          reticleLabel.textContent = 'Move phone to detect surface';
+          btnApply.disabled = true;
+        }
+
+        if (pendingCreate && lastHit && getSelected()) {
+          pendingCreate = false;
+          const ic = getSelected();
+          const scale = computeScale(lastHit.dist, window.innerWidth, window.innerHeight);
+          const entry = { id: `wx-${++seq}`, iconId: ic.id, name: ic.name, pos: [...lastHit.pos], scale, xrAnchor: null };
+          anchors.push(entry);
+          btnRemove.disabled = false;
+          if (lastHit.hit.createAnchor) {
+            lastHit.hit.createAnchor().then((anch) => { entry.xrAnchor = anch; }).catch(() => {});
+          }
+          if (canvasCache.has(ic.id) && !texCache.has(ic.id)) {
+            texCache.set(ic.id, uploadCanvasTexture(gl, canvasCache.get(ic.id)));
+          }
+          statusEl.textContent = `Anchored ${ic.name} (${entry.xrAnchor ? 'hardware' : 'local-floor'})`;
+        }
+
+        // Update hardware anchor world transforms if ARCore refines them
+        for (const a of anchors) {
+          if (a.xrAnchor) {
+            const ap = frame.getPose(a.xrAnchor.anchorSpace, refSpace);
+            if (ap) a.pos = [ap.transform.position.x, ap.transform.position.y, ap.transform.position.z];
+          }
+          if (!texCache.has(a.iconId) && canvasCache.has(a.iconId)) {
+            texCache.set(a.iconId, uploadCanvasTexture(gl, canvasCache.get(a.iconId)));
+          }
+        }
+
+        const layer = xrSession.renderState.baseLayer;
+        gl.bindFramebuffer(gl.FRAMEBUFFER, layer.framebuffer);
+        gl.clearColor(0, 0, 0, 0);
+        gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+        for (const view of pose.views) {
+          const vp = layer.getViewport(view);
+          gl.viewport(vp.x, vp.y, vp.width, vp.height);
+          const viewProj = mulMat4(view.projectionMatrix, view.transform.inverse.matrix);
+          const cp = pose.transform.position;
+          drawAnchors(gl, qProg, viewProj, [cp.x, cp.y, cp.z], anchors, texCache);
+        }
+
+        if (diagOpen) {
+          diagEl.textContent = [
+            `engine: WebXR (ARCore) | fps: ${fps} | hwAnchors: ${hardwareAnchorsSupported}`,
+            `hit: ${lastHit ? `d=${lastHit.dist.toFixed(2)}m` : 'none'} | anchors: ${anchors.length}`,
+          ].join('\n');
+        }
+      };
+    </script>
+  </body>
+</html>

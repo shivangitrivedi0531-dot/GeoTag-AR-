@@ -16,7 +16,7 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "tsc --target ES2022 --module commonjs --moduleResolution node --rootDir . --outDir node_modules/.cache/geotag-test --strict --noUncheckedIndexedAccess --esModuleInterop --skipLibCheck --types node tests/capabilities.test.ts tests/iconRegistry.test.ts tests/session.test.ts tests/viroAdapter.test.ts tests/locationAndStamp.test.ts tests/phase4Adapters.test.ts tests/integrationValidation.test.ts tests/phase6Optimizations.test.ts && cd node_modules/.cache/geotag-test && node --test tests/capabilities.test.js tests/iconRegistry.test.js tests/session.test.js tests/viroAdapter.test.js tests/locationAndStamp.test.js tests/phase4Adapters.test.js tests/integrationValidation.test.js tests/phase6Optimizations.test.js",
+    "test": "tsc --target ES2022 --module commonjs --moduleResolution node --rootDir . --outDir node_modules/.cache/geotag-test --strict --noUncheckedIndexedAccess --esModuleInterop --skipLibCheck --types node tests/capabilities.test.ts tests/iconRegistry.test.ts tests/session.test.ts tests/viroAdapter.test.ts tests/locationAndStamp.test.ts tests/phase4Adapters.test.ts tests/integrationValidation.test.ts tests/phase6Optimizations.test.ts tests/phase7Stability.test.ts && cd node_modules/.cache/geotag-test && node --test tests/capabilities.test.js tests/iconRegistry.test.js tests/session.test.js tests/viroAdapter.test.js tests/locationAndStamp.test.js tests/phase4Adapters.test.js tests/integrationValidation.test.js tests/phase6Optimizations.test.js tests/phase7Stability.test.js",
     "web:build": "tsc --project harness/web/tsconfig.web.json",
     "web:serve": "npm run web:build && node harness/web/serve.mjs"
   },

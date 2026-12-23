@@ -1,0 +1,326 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
+    <title>GeoTag AR Eval — 8th Wall SLAM Binary</title>
+    <script src="/eval-8thwall/xr.js" async crossorigin="anonymous" data-preload-chunks="slam"></script>
+    <style>
+      * { box-sizing: border-box; }
+      html, body { margin: 0; width: 100%; height: 100%; background: #020617; color: #f8fafc; font-family: system-ui, -apple-system, sans-serif; overflow: hidden; }
+      #ar-canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; background: #000; }
+      #reticle { position: fixed; left: 50%; top: 45%; width: 34px; height: 34px; margin: -17px 0 0 -17px; border: 2.5px solid #e2e8f0; border-radius: 50%; pointer-events: none; z-index: 2; display: flex; align-items: center; justify-content: center; box-shadow: 0 0 8px rgba(0,0,0,0.55); }
+      #reticle::after { content: ''; width: 5px; height: 5px; border-radius: 50%; background: #e2e8f0; }
+      #reticle.ready { border-color: #22c55e; } #reticle.ready::after { background: #22c55e; }
+      #reticle.unavailable { border-color: #f59e0b; opacity: 0.72; } #reticle.unavailable::after { background: #f59e0b; }
+      #reticle-label { position: fixed; left: 50%; top: calc(45% + 26px); transform: translateX(-50%); z-index: 2; pointer-events: none; font-size: 10px; font-weight: 600; padding: 3px 9px; border-radius: 999px; background: rgba(15,23,42,0.84); color: #f8fafc; white-space: nowrap; }
+      #reticle-label.ready { color: #86efac; }
+      #hud { position: fixed; left: 8px; right: 8px; bottom: calc(8px + env(safe-area-inset-bottom, 0px)); z-index: 3; background: rgba(15,23,42,0.88); border: 1px solid #334155; border-radius: 12px; padding: 8px; display: flex; flex-direction: column; gap: 6px; max-height: 44dvh; overflow-y: auto; }
+      .row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+      .status { font-size: 10px; color: #cbd5e1; line-height: 1.3; overflow-wrap: anywhere; }
+      select, button { background: #1e293b; color: #f8fafc; border: 1px solid #475569; border-radius: 7px; padding: 6px 8px; font-size: 11px; }
+      select { flex: 1 1 100px; min-width: 0; }
+      button.primary { background: #2563eb; border-color: #3b82f6; font-weight: 600; }
+      button.apply { background: #16a34a; border-color: #22c55e; font-weight: 700; }
+      button:disabled { opacity: 0.36; }
+      #diag { display: none; font-size: 9px; color: #bae6fd; background: #020617; border: 1px solid #334155; border-radius: 6px; padding: 6px; white-space: pre-wrap; margin: 0; }
+      #diag.visible { display: block; }
+      #attr { font-size: 8px; color: #94a3b8; } #attr a { color: #93c5fd; }
+      #cap-box { display: none; background: #020617; border: 1px solid #334155; border-radius: 8px; padding: 6px; gap: 6px; align-items: center; }
+      #cap-box.visible { display: flex; flex-wrap: wrap; }
+      #cap-img { max-width: 140px; max-height: 120px; border-radius: 4px; }
+      #cap-meta { font-size: 9px; margin: 0; white-space: pre-wrap; flex: 1 1 140px; }
+    </style>
+  </head>
+  <body>
+    <canvas id="ar-canvas"></canvas>
+    <div id="reticle" class="unavailable"></div>
+    <div id="reticle-label">8th Wall Eval — tap Start AR</div>
+
+    <div id="hud">
+      <div class="status" id="status">EVAL: 8th Wall SLAM Binary v1.0.0 | Loading engine…</div>
+      <div class="row">
+        <select id="cat"></select>
+        <select id="sub"></select>
+        <select id="icon"></select>
+      </div>
+      <div class="row">
+        <button id="btn-start" class="primary" disabled>Start AR</button>
+        <button id="btn-stop" disabled>Stop</button>
+        <button id="btn-apply" class="apply" disabled>Apply Asset</button>
+        <button id="btn-move" disabled>Move</button>
+        <button id="btn-remove" disabled>Remove</button>
+        <button id="btn-capture" disabled>Capture</button>
+        <button id="btn-diag">Diag</button>
+      </div>
+      <pre id="diag"></pre>
+      <div id="cap-box">
+        <img id="cap-img" alt="Stamped capture" />
+        <pre id="cap-meta"></pre>
+      </div>
+      <div id="attr">
+        Isolated eval (not replacing default engine). SLAM binary © 2026 Niantic Spatial, Inc. —
+        <a href="https://github.com/8thwall/engine/blob/main/LICENSE" target="_blank" rel="noopener">XR Engine License Agreement</a>
+      </div>
+    </div>
+
+    <script type="module">
+      import {
+        bindCatalogPicker,
+        buildMarkerCanvas,
+        computeScale,
+        createQuadProgram,
+        drawAnchors,
+        mat4FromPoseAndIntrinsics,
+        stampCapturedDataUrl,
+        uploadCanvasTexture,
+      } from '/eval/shared.js';
+
+      const el = (id) => document.getElementById(id);
+      const canvas = el('ar-canvas');
+      const reticle = el('reticle');
+      const reticleLabel = el('reticle-label');
+      const statusEl = el('status');
+      const diagEl = el('diag');
+      const btnStart = el('btn-start');
+      const btnStop = el('btn-stop');
+      const btnApply = el('btn-apply');
+      const btnMove = el('btn-move');
+      const btnRemove = el('btn-remove');
+      const btnCapture = el('btn-capture');
+      const btnDiag = el('btn-diag');
+      const capBox = el('cap-box');
+      const capImg = el('cap-img');
+      const capMeta = el('cap-meta');
+
+      let getSelected = () => null;
+      let xrLoaded = false;
+      let running = false;
+      let diagOpen = false;
+      let gl = null;
+      let qProg = null;
+      const texCache = new Map();
+      const canvasCache = new Map();
+      const anchors = [];
+      let movingIdx = -1;
+      let seq = 0;
+
+      let trackingStatus = 'IDLE';
+      let trackingReason = 'NONE';
+      let prevStatus = 'IDLE';
+      let stateFlips = 0;
+      let lastCamPos = [0, 0, 0];
+      let lastCamQuat = [0, 0, 0, 1];
+      let lastIntrinsics = null;
+      let lastHit = null;
+      let lastErr = 'none';
+      let frames = 0;
+      let fpsStart = performance.now();
+      let fps = 0;
+
+      bindCatalogPicker(el('cat'), el('sub'), el('icon'), (ic) => {
+        if (!canvasCache.has(ic.id)) {
+          buildMarkerCanvas(ic).then((c) => canvasCache.set(ic.id, c)).catch((e) => { lastErr = e.message; });
+        }
+      }).then((getter) => { getSelected = getter; });
+
+      btnDiag.onclick = () => {
+        diagOpen = !diagOpen;
+        diagEl.classList.toggle('visible', diagOpen);
+      };
+
+      const syncUi = () => {
+        btnStart.disabled = !xrLoaded || running;
+        btnStop.disabled = !running;
+        btnApply.disabled = !running || !lastHit || !getSelected();
+        btnApply.textContent = movingIdx >= 0 ? 'Apply Move' : 'Apply Asset';
+        btnMove.disabled = !running || anchors.length === 0;
+        btnMove.textContent = movingIdx >= 0 ? 'Cancel' : 'Move';
+        btnRemove.disabled = !running || anchors.length === 0;
+        btnCapture.disabled = !running;
+
+        if (!running) {
+          reticle.className = 'unavailable';
+          reticleLabel.className = '';
+          reticleLabel.textContent = xrLoaded ? 'Tap Start AR' : 'Loading XR8…';
+        } else if (lastHit) {
+          reticle.className = 'ready';
+          reticleLabel.className = 'ready';
+          reticleLabel.textContent = `${lastHit.type} ${lastHit.dist.toFixed(1)}m — tap Apply`;
+        } else {
+          reticle.className = 'unavailable';
+          reticleLabel.className = '';
+          reticleLabel.textContent = `Tracking: ${trackingStatus} (${trackingReason})`;
+        }
+
+        if (diagOpen) {
+          diagEl.textContent = [
+            `engine: 8th Wall SLAM Binary v1.0.0 | fps: ${fps}`,
+            `track: ${trackingStatus} (${trackingReason}) | flips: ${stateFlips}`,
+            `hit: ${lastHit ? `${lastHit.type} d=${lastHit.dist.toFixed(2)}m` : 'none'} | anchors: ${anchors.length}`,
+            `cam: [${lastCamPos.map((v) => v.toFixed(2)).join(',')}]`,
+            `err: ${lastErr}`,
+          ].join('\n');
+        }
+      };
+
+      const onXrLoaded = () => {
+        xrLoaded = true;
+        statusEl.textContent = 'EVAL: 8th Wall SLAM Binary ready. Tap Start AR.';
+        syncUi();
+      };
+      if (window.XR8) onXrLoaded();
+      else window.addEventListener('xrloaded', onXrLoaded, { once: true });
+
+      const evalModule = () => ({
+        name: 'geotag-eval-8thwall',
+        onStart: ({ GLctx }) => {
+          gl = GLctx;
+          qProg = createQuadProgram(gl);
+        },
+        onUpdate: ({ processCpuResult }) => {
+          const reality = processCpuResult?.reality;
+          if (!reality) return;
+
+          frames += 1;
+          const now = performance.now();
+          if (now - fpsStart >= 500) {
+            fps = Math.round((frames * 1000) / (now - fpsStart));
+            frames = 0;
+            fpsStart = now;
+          }
+
+          trackingStatus = reality.trackingStatus || 'UNKNOWN';
+          trackingReason = reality.trackingReason || 'NONE';
+          if (trackingStatus !== prevStatus) {
+            stateFlips += 1;
+            prevStatus = trackingStatus;
+          }
+          if (reality.position) lastCamPos = [reality.position.x, reality.position.y, reality.position.z];
+          if (reality.rotation) lastCamQuat = [reality.rotation.x, reality.rotation.y, reality.rotation.z, reality.rotation.w];
+          if (reality.intrinsics) lastIntrinsics = reality.intrinsics;
+
+          if (trackingStatus === 'NORMAL' && window.XR8.XrController?.hitTest) {
+            const hits = window.XR8.XrController.hitTest(0.5, 0.45, ['DETECTED_SURFACE', 'ESTIMATED_SURFACE', 'FEATURE_POINT']);
+            if (hits && hits.length > 0) {
+              const best = hits.find((h) => h.type !== 'FEATURE_POINT') || hits[0];
+              const p = best.position;
+              const d = Math.hypot(p.x - lastCamPos[0], p.y - lastCamPos[1], p.z - lastCamPos[2]);
+              lastHit = { pos: [p.x, p.y, p.z], dist: d, type: best.type };
+            } else {
+              lastHit = null;
+            }
+          } else {
+            lastHit = null;
+          }
+          syncUi();
+        },
+        onRender: () => {
+          if (!gl || !qProg || !lastIntrinsics) return;
+          for (const a of anchors) {
+            if (!texCache.has(a.iconId) && canvasCache.has(a.iconId)) {
+              texCache.set(a.iconId, uploadCanvasTexture(gl, canvasCache.get(a.iconId)));
+            }
+          }
+          gl.clear(gl.DEPTH_BUFFER_BIT);
+          const vp = mat4FromPoseAndIntrinsics(lastCamPos, lastCamQuat, lastIntrinsics);
+          drawAnchors(gl, qProg, vp, lastCamPos, anchors, texCache);
+        },
+        onException: (e) => {
+          lastErr = e?.message || String(e);
+          statusEl.textContent = `XR8 error: ${lastErr}`;
+          syncUi();
+        },
+      });
+
+      btnStart.onclick = () => {
+        try {
+          lastErr = 'none';
+          stateFlips = 0;
+          anchors.length = 0;
+          window.XR8.clearCameraPipelineModules();
+          window.XR8.XrController.configure({ disableWorldTracking: false });
+          window.XR8.addCameraPipelineModules([
+            window.XR8.GlTextureRenderer.pipelineModule(),
+            window.XR8.XrController.pipelineModule(),
+            evalModule(),
+          ]);
+          window.XR8.run({
+            canvas,
+            allowedDevices: window.XR8.XrConfig.device().ANY,
+            glContextConfig: { preserveDrawingBuffer: true, alpha: false },
+          });
+          running = true;
+          statusEl.textContent = '8th Wall active — move phone gently until reticle turns green.';
+          syncUi();
+        } catch (e) {
+          lastErr = e?.message || String(e);
+          statusEl.textContent = `Start failed: ${lastErr}`;
+          syncUi();
+        }
+      };
+
+      btnStop.onclick = () => {
+        try { window.XR8.stop(); } catch {}
+        running = false;
+        anchors.length = 0;
+        lastHit = null;
+        movingIdx = -1;
+        texCache.clear();
+        statusEl.textContent = 'Session stopped & all anchors cleared.';
+        syncUi();
+      };
+
+      btnApply.onclick = async () => {
+        const ic = getSelected();
+        if (!ic || !lastHit) return;
+        if (!canvasCache.has(ic.id)) {
+          canvasCache.set(ic.id, await buildMarkerCanvas(ic));
+        }
+        if (movingIdx >= 0) {
+          anchors[movingIdx].pos = [...lastHit.pos];
+          statusEl.textContent = `Moved ${anchors[movingIdx].name}`;
+          movingIdx = -1;
+        } else {
+          const scale = computeScale(lastHit.dist, canvas.width, canvas.height);
+          anchors.push({
+            id: `xr8-${++seq}`,
+            iconId: ic.id,
+            name: ic.name,
+            pos: [...lastHit.pos],
+            scale,
+          });
+          statusEl.textContent = `Anchored ${ic.name} (${lastHit.type} ${lastHit.dist.toFixed(1)}m)`;
+        }
+        syncUi();
+      };
+
+      btnMove.onclick = () => {
+        movingIdx = movingIdx >= 0 ? -1 : anchors.length - 1;
+        syncUi();
+      };
+
+      btnRemove.onclick = () => {
+        if (!anchors.length) return;
+        anchors.pop();
+        movingIdx = -1;
+        syncUi();
+      };
+
+      btnCapture.onclick = async () => {
+        try {
+          const raw = canvas.toDataURL('image/png');
+          const { dataUrl, meta } = await stampCapturedDataUrl(raw);
+          capImg.src = dataUrl;
+          capMeta.textContent = JSON.stringify({ engine: '8thwall-binary', anchors: anchors.length, ...meta }, null, 2);
+          capBox.classList.add('visible');
+        } catch (e) {
+          lastErr = e?.message || String(e);
+          statusEl.textContent = `Capture failed: ${lastErr}`;
+        }
+      };
+
+      syncUi();
+    </script>
+  </body>
+</html>
